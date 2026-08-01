@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>우리 동네 - Stage 4</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: #87CEEB; font-family: 'Segoe UI', sans-serif; touch-action: none; }
+  canvas { display: block; }
+
+  #loading {
+    position: fixed; inset: 0; background: #9fd8ff; color: #234; z-index: 50;
+    display: flex; align-items: center; justify-content: center; font-size: 16px;
+  }
+
+  #topBar {
+    position: fixed; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between;
+    pointer-events: none;
+  }
+  #stats {
+    color: #fff; background: rgba(20,20,30,0.55); backdrop-filter: blur(4px);
+    padding: 8px 14px; border-radius: 10px; font-size: 13px; line-height: 1.6;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  }
+  #stats b { color: #ffd54f; }
+
+  #ui {
+    position: fixed; top: 56px; left: 12px; color: #fff;
+    background: rgba(20,20,30,0.5); backdrop-filter: blur(4px);
+    padding: 8px 12px; border-radius: 10px; font-size: 11px; line-height: 1.5;
+    max-width: 190px; pointer-events: none;
+  }
+
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; width: 14px; height: 14px;
+    margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.85);
+    box-shadow: 0 0 3px rgba(0,0,0,0.6); display: none; pointer-events: none;
+  }
+
+  #toast {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+    background: rgba(20,20,30,0.75); color: #fff; padding: 8px 16px; border-radius: 20px;
+    font-size: 13px; opacity: 0; transition: opacity 0.3s; pointer-events: none;
+    max-width: 80vw; text-align: center; z-index: 20;
+  }
+  #toast.show { opacity: 1; }
+
+  #buildPalette {
+    position: fixed; right: 12px; top: 50%; transform: translateY(-50%);
+    display: flex; flex-direction: column; gap: 8px; z-index: 6;
+  }
+  .buildOption {
+    width: 56px; background: rgba(20,20,30,0.65); color: #fff;
+    border: 2px solid rgba(255,255,255,0.3); border-radius: 12px;
+    padding: 6px 4px; font-size: 9px; text-align: center; user-select: none;
+  }
+  .buildOption .emoji { font-size: 18px; display: block; margin-bottom: 2px; }
+  .buildOption.selected { border-color: #ffd54f; background: rgba(255,213,79,0.25); }
+
+  #placeControls {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+    display: none; gap: 14px; align-items: center;
+    background: rgba(15,15,25,0.5); padding: 10px 16px; border-radius: 20px;
+  }
+  #placeControls.open { display: flex; }
+  .placeBtn {
+    width: 60px; height: 60px; border-radius: 50%; font-size: 24px;
+    display: flex; align-items: center; justify-content: center; color: #fff;
+    border: 2px solid rgba(255,255,255,0.4);
+  }
+  #confirmBtn { background: rgba(76,175,80,0.85); }
+  #cancelBtn { background: rgba(229,57,53,0.85); }
+</style>
+</head>
+<body>
+<div id="loading">불러오는 중...</div>
+
+<div id="topBar">
+  <div id="stats">
+    자금: <b><span id="moneyVal">1000</span>원</b><br>
+    인구: <b><span id="popVal">0</span>명</b>
+  </div>
+</div>
+<div id="ui">
+  드래그: 화면 이동<br>
+  손가락 2개: 확대축소 + 회전<br>
+  건물은 도로 옆에만 지을 수 있어요
+</div>
+<div id="crosshair"></div>
+<div id="toast"></div>
+
+<div id="buildPalette">
+  <div class="buildOption" data-type="road"><span class="emoji">🛣️</span>도로<br>20원</div>
+  <div class="buildOption" data-type="house"><span class="emoji">🏠</span>집<br>100원</div>
+  <div class="buildOption" data-type="apartment"><span class="emoji">🏢</span>아파트<br>280원</div>
+  <div class="buildOption" data-type="shop"><span class="emoji">🏪</span>상점<br>150원</div>
+  <div class="buildOption" data-type="park"><span class="emoji">🌳</span>공원<br>60원</div>
+</div>
+
+<div id="placeControls">
+  <div class="placeBtn" id="cancelBtn">✕</div>
+  <div class="placeBtn" id="confirmBtn">✓</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" integrity="sha512-dLxUelApnYxpLt6K2iomGngnHO83iUvZytA3YjDUCjT0HDOHKXnVYdf3hU4JjM8uEhxf9nD1/ey98U3t2vZ0qQ==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>
+window.addEventListener('load', function() {
+  if (typeof THREE === 'undefined') {
+    document.getElementById('loading').textContent = 'Three.js 로드 실패 (네트워크 확인 필요)';
+    return;
+  }
+  document.getElementById('loading').style.display = 'none';
+
+  function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+  function rand(min, max) { return min + Math.random() * (max - min); }
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+  // ---------- 기본 세팅 ----------
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9fd8ff);
+  scene.fog = new THREE.Fog(0x9fd8ff, 40, 180);
+
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 600);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x4c5a33, 0.95);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff2d0, 1.15);
+  sun.position.set(40, 60, 20);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
+  sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+  sun.shadow.camera.far = 180;
+  sun.shadow.bias = -0.0015;
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xbcd8ff, 0.35);
+  fill.position.set(-30, 25, -30);
+  scene.add(fill);
+
+  // ---------- 바닥 ----------
+  const GRID = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(280, 280), new THREE.MeshStandardMaterial({ color: 0x7fb86b, flatShading: true }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  scene.add(ground);
+
+  // ---------- 충돌 처리 (먼저 선언: 도로 생성시 인도 연석 충돌체를 바로 등록하기 위함) ----------
+  const colliders = [];
+  function addBoxCollider(minX, maxX, minZ, maxZ, tag) { colliders.push({ minX, maxX, minZ, maxZ, tag }); }
+  function removeColliderByTag(tag) {
+    const idx = colliders.findIndex(c => c.tag === tag);
+    if (idx >= 0) colliders.splice(idx, 1);
+  }
+  function resolveCollisions(pos, radius) {
+    for (const c of colliders) {
+      const closestX = clamp(pos.x, c.minX, c.maxX);
+      const closestZ = clamp(pos.z, c.minZ, c.maxZ);
+      const dx = pos.x - closestX, dz = pos.z - closestZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < radius * radius) {
+        const dist = Math.sqrt(distSq) || 0.0001;
+        const push = radius - dist;
+        pos.x += (dx / dist) * push;
+        pos.z += (dz / dist) * push;
+      }
+    }
+  }
+  // 회전(0/90/180/270도)된 사각형을 월드좌표 AABB로 변환
+  function rotateRectToWorld(localMinX, localMaxX, localMinZ, localMaxZ, wx, wz, theta) {
+    const cos = Math.cos(theta), sin = Math.sin(theta);
+    const corners = [[localMinX, localMinZ], [localMinX, localMaxZ], [localMaxX, localMinZ], [localMaxX, localMaxZ]];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [lx, lz] of corners) {
+      const rx = lx * cos + lz * sin;
+      const rz = -lx * sin + lz * cos;
+      const wxp = wx + rx, wzp = wz + rz;
+      minX = Math.min(minX, wxp); maxX = Math.max(maxX, wxp);
+      minZ = Math.min(minZ, wzp); maxZ = Math.max(maxZ, wzp);
+    }
+    return { minX, maxX, minZ, maxZ };
+  }
+
+  // ---------- 그리드 점유/도로 관리 ----------
+  const occupied = {};
+  const roadCells = {};
+  function gridKey(gx, gz) { return gx + ',' + gz; }
+  function worldToGrid(x, z) { return [Math.round(x / GRID), Math.round(z / GRID)]; }
+  function gridToWorld(gx, gz) { return [gx * GRID, gz * GRID]; }
+  function markOccupied(gx, gz) { occupied[gridKey(gx, gz)] = true; }
+  function isOccupied(gx, gz) { return !!occupied[gridKey(gx, gz)]; }
+  function isRoadCell(gx, gz) { return !!roadCells[gridKey(gx, gz)]; }
+  function hasAdjacentRoad(gx, gz) {
+    return isRoadCell(gx, gz + 1) || isRoadCell(gx, gz - 1) || isRoadCell(gx + 1, gz) || isRoadCell(gx - 1, gz);
+  }
+  // 도로 옆에 지을 때 입구가 도로 쪽을 향하도록 회전각 계산 (없으면 null)
+  function getFacingRotation(gx, gz) {
+    if (isRoadCell(gx, gz + 1)) return 0;
+    if (isRoadCell(gx, gz - 1)) return Math.PI;
+    if (isRoadCell(gx + 1, gz)) return Math.PI / 2;
+    if (isRoadCell(gx - 1, gz)) return -Math.PI / 2;
+    return null;
+  }
+  // 건물이 어느 도로 칸의 어느 변에 붙어있는지 (횡단보도 생성용)
+  function findRoadNeighborSide(gx, gz) {
+    if (isRoadCell(gx, gz + 1)) return { rgx: gx, rgz: gz + 1, side: 'S' };
+    if (isRoadCell(gx, gz - 1)) return { rgx: gx, rgz: gz - 1, side: 'N' };
+    if (isRoadCell(gx + 1, gz)) return { rgx: gx + 1, rgz: gz, side: 'W' };
+    if (isRoadCell(gx - 1, gz)) return { rgx: gx - 1, rgz: gz, side: 'E' };
+    return null;
+  }
+
+  const roadMat = new THREE.MeshStandardMaterial({ color: 0x54585c, roughness: 0.95 });
+  const laneMat = new THREE.MeshStandardMaterial({ color: 0xdedede, roughness: 0.8 });
+  const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.9 });
+  const crosswalkMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7 });
+  const roadTiles = {}; // key -> { laneGroup }
+  const edgeFeatures = {}; // "gx,gz:side" -> { mesh }
+  const crosswalkEdges = {}; // "gx,gz:side" -> true
+  function edgeKey(gx, gz, side) { return gx + ',' + gz + ':' + side; }
+
+  function buildLaneGroup(gx, gz) {
+    const hasN = isRoadCell(gx, gz + 1), hasS = isRoadCell(gx, gz - 1);
+    const hasE = isRoadCell(gx + 1, gz), hasW = isRoadCell(gx - 1, gz);
+    const vertical = hasN || hasS;
+    const horizontal = hasE || hasW;
+    const group = new THREE.Group();
+    if (horizontal || (!vertical && !horizontal)) {
+      const lane = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 0.85, 0.5), laneMat);
+      lane.rotation.x = -Math.PI / 2; lane.position.y = 0.02;
+      group.add(lane);
+    }
+    if (vertical) {
+      const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.5, GRID * 0.85), laneMat);
+      lane.rotation.x = -Math.PI / 2; lane.position.y = 0.02;
+      group.add(lane);
+    }
+    return group;
+  }
+
+  function refreshRoadTile(gx, gz) {
+    const key = gridKey(gx, gz);
+    const rec = roadTiles[key];
+    if (!rec) return;
+    scene.remove(rec.laneGroup);
+    const [wx, wz] = gridToWorld(gx, gz);
+    const laneGroup = buildLaneGroup(gx, gz);
+    laneGroup.position.set(wx, 0, wz);
+    scene.add(laneGroup);
+    rec.laneGroup = laneGroup;
+  }
+
+  // ---------- 인도 / 횡단보도 (도로 칸의 각 변마다 생성) ----------
+  function clearEdgeFeature(gx, gz, side) {
+    const key = edgeKey(gx, gz, side);
+    const rec = edgeFeatures[key];
+    if (rec) { scene.remove(rec.mesh); delete edgeFeatures[key]; }
+    removeColliderByTag('curb:' + key);
+  }
+
+  function buildEdgeFeature(gx, gz, side) {
+    clearEdgeFeature(gx, gz, side);
+    const [nx, nz] = side === 'N' ? [gx, gz + 1] : side === 'S' ? [gx, gz - 1] : side === 'E' ? [gx + 1, gz] : [gx - 1, gz];
+    if (isRoadCell(nx, nz)) return; // 도로끼리 붙어있으면 인도 불필요
+
+    const [wx, wz] = gridToWorld(gx, gz);
+    const half = GRID / 2;
+    const key = edgeKey(gx, gz, side);
+
+    if (crosswalkEdges[key]) {
+      const group = new THREE.Group();
+      const barLen = 2.4;    // 도로 경계선과 나란한 방향 길이
+      const barThick = 0.42; // 두께(횡단 방향)
+      const spacing = 0.62;  // 줄무늬 간격(횡단 방향으로 나열)
+      const inset = 1.3;     // 경계선에서 도로 안쪽으로 들어간 중심 위치
+      const count = 6;
+      for (let i = 0; i < count; i++) {
+        const along = (i - (count - 1) / 2) * spacing;
+        let geo, x, z;
+        if (side === 'N') { geo = new THREE.PlaneGeometry(barLen, barThick); x = wx; z = wz + half - inset + along; }
+        else if (side === 'S') { geo = new THREE.PlaneGeometry(barLen, barThick); x = wx; z = wz - half + inset + along; }
+        else if (side === 'E') { geo = new THREE.PlaneGeometry(barThick, barLen); x = wx + half - inset + along; z = wz; }
+        else { geo = new THREE.PlaneGeometry(barThick, barLen); x = wx - half + inset + along; z = wz; }
+        const stripe = new THREE.Mesh(geo, crosswalkMat);
+        stripe.rotation.x = -Math.PI / 2;
+        stripe.position.set(x, 0.025, z);
+        group.add(stripe);
+      }
+      scene.add(group);
+      edgeFeatures[key] = { mesh: group };
+    } else {
+      const depth = 1.1;
+      const geomW = (side === 'N' || side === 'S') ? GRID : depth;
+      const geomD = (side === 'N' || side === 'S') ? depth : GRID;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(geomW, 0.1, geomD), sidewalkMat);
+      let px = wx, pz = wz;
+      const off = half - depth / 2;
+      if (side === 'N') pz = wz + off;
+      if (side === 'S') pz = wz - off;
+      if (side === 'E') px = wx + off;
+      if (side === 'W') px = wx - off;
+      slab.position.set(px, 0.055, pz);
+      slab.receiveShadow = true;
+      scene.add(slab);
+      edgeFeatures[key] = { mesh: slab };
+
+      const t = 0.15;
+      if (side === 'N') addBoxCollider(wx - half, wx + half, wz + half - t, wz + half + t, 'curb:' + key);
+      if (side === 'S') addBoxCollider(wx - half, wx + half, wz - half - t, wz - half + t, 'curb:' + key);
+      if (side === 'E') addBoxCollider(wx + half - t, wx + half + t, wz - half, wz + half, 'curb:' + key);
+      if (side === 'W') addBoxCollider(wx - half - t, wx - half + t, wz - half, wz + half, 'curb:' + key);
+    }
+  }
+
+  function refreshEdges(gx, gz) {
+    if (!isRoadCell(gx, gz)) return;
+    ['N', 'S', 'E', 'W'].forEach(side => buildEdgeFeature(gx, gz, side));
+  }
+
+  // ---------- 신호등 ----------
+  const intersections = {};
+  function createTrafficLightMesh() {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 8), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+    pole.position.y = 1.2; pole.castShadow = true; g.add(pole);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.62, 0.22), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+    box.position.y = 2.55; box.castShadow = true; g.add(box);
+    const redMat = new THREE.MeshStandardMaterial({ color: 0x551515, emissive: 0xff2222, emissiveIntensity: 0.1 });
+    const greenMat = new THREE.MeshStandardMaterial({ color: 0x144a1c, emissive: 0x33ff55, emissiveIntensity: 0.1 });
+    const red = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), redMat);
+    red.position.set(0, 2.7, 0.13); g.add(red);
+    const green = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), greenMat);
+    green.position.set(0, 2.4, 0.13); g.add(green);
+    g.userData.red = red; g.userData.green = green;
+    return g;
+  }
+  function updateLightVisual(ctrl) {
+    const nsGo = ctrl.phase === 'NS';
+    ctrl.mesh.userData.green.material.emissiveIntensity = nsGo ? 1.0 : 0.08;
+    ctrl.mesh.userData.red.material.emissiveIntensity = nsGo ? 0.08 : 1.0;
+  }
+  function ensureTrafficLight(gx, gz) {
+    const key = gridKey(gx, gz);
+    if (intersections[key] || !isRoadCell(gx, gz)) return;
+    const hasN = isRoadCell(gx, gz + 1), hasS = isRoadCell(gx, gz - 1);
+    const hasE = isRoadCell(gx + 1, gz), hasW = isRoadCell(gx - 1, gz);
+    if (!((hasN || hasS) && (hasE || hasW))) return; // 교차로가 아니면 신호등 없음
+    const [wx, wz] = gridToWorld(gx, gz);
+    const mesh = createTrafficLightMesh();
+    mesh.position.set(wx - 3.3, 0, wz - 3.3);
+    scene.add(mesh);
+    const ctrl = { phase: Math.random() < 0.5 ? 'NS' : 'EW', timer: rand(3, 5), mesh };
+    intersections[key] = ctrl;
+    updateLightVisual(ctrl);
+  }
+  function updateTrafficLights(delta) {
+    for (const key in intersections) {
+      const ctrl = intersections[key];
+      ctrl.timer -= delta;
+      if (ctrl.timer <= 0) {
+        ctrl.phase = ctrl.phase === 'NS' ? 'EW' : 'NS';
+        ctrl.timer = 5;
+        updateLightVisual(ctrl);
+      }
+    }
+  }
+  function lightAllows(gx, gz, axis) {
+    const ctrl = intersections[gridKey(gx, gz)];
+    if (!ctrl) return true;
+    return ctrl.phase === axis;
+  }
+
+  function placeRoadTile(gx, gz) {
+    const [wx, wz] = gridToWorld(gx, gz);
+    const tile = new THREE.Mesh(new THREE.PlaneGeometry(GRID, GRID), roadMat);
+    tile.rotation.x = -Math.PI / 2; tile.position.set(wx, 0.015, wz);
+    tile.receiveShadow = true;
+    scene.add(tile);
+    roadCells[gridKey(gx, gz)] = true;
+    markOccupied(gx, gz);
+
+    const laneGroup = buildLaneGroup(gx, gz);
+    laneGroup.position.set(wx, 0, wz);
+    scene.add(laneGroup);
+    roadTiles[gridKey(gx, gz)] = { laneGroup };
+
+    // 새로 이어진 도로 때문에 인접 타일의 모양(직선/코너/교차로)과 인도가 바뀔 수 있으니 갱신
+    refreshRoadTile(gx, gz + 1); refreshRoadTile(gx, gz - 1);
+    refreshRoadTile(gx + 1, gz); refreshRoadTile(gx - 1, gz);
+    refreshEdges(gx, gz);
+    refreshEdges(gx, gz + 1); refreshEdges(gx, gz - 1);
+    refreshEdges(gx + 1, gz); refreshEdges(gx - 1, gz);
+    ensureTrafficLight(gx, gz);
+    ensureTrafficLight(gx, gz + 1); ensureTrafficLight(gx, gz - 1);
+    ensureTrafficLight(gx + 1, gz); ensureTrafficLight(gx - 1, gz);
+  }
+  // 시작 도로 (십자 모양) - 여기서부터 마을을 확장
+  [[0,0],[1,0],[-1,0],[0,1],[0,-1]].forEach(([gx, gz]) => placeRoadTile(gx, gz));
+
+  function makeTree(x, z) {
+    const group = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 2, 6), new THREE.MeshStandardMaterial({ color: 0x6b4226, flatShading: true }));
+    trunk.position.y = 1; trunk.castShadow = true; group.add(trunk);
+    const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6, 0), new THREE.MeshStandardMaterial({ color: 0x4c8c4a, flatShading: true }));
+    leaves.position.y = 2.8; leaves.castShadow = true; group.add(leaves);
+    group.position.set(x, 0, z);
+    scene.add(group);
+    const [gx, gz] = worldToGrid(x, z);
+    markOccupied(gx, gz);
+  }
+  [[-28,-12],[28,-12],[-28,12],[28,12],[-56,-8],[56,8],[8,-56],[-8,56],[20,56],[-20,-56]].forEach(([x, z]) => makeTree(x, z));
+
+  // ---------- 사람 ----------
+  const HAIR_COLORS = [0x3b2b23, 0x1c1c1c, 0x6b4a2b, 0xa9744f, 0x4a3728];
+  const PANTS_COLORS = [0x3a3f4b, 0x54463a, 0x2f4858, 0x4b4b4b, 0x36454f];
+
+  function createPersonGroup(shirtColor, skinColor) {
+    const g = new THREE.Group();
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.75, metalness: 0.02 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.85, metalness: 0.02 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pick(PANTS_COLORS), roughness: 0.9, metalness: 0.02 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: pick(HAIR_COLORS), roughness: 0.9, metalness: 0.02 });
+
+    const upperPivot = new THREE.Group();
+    upperPivot.position.set(0, 1.0, 0);
+    g.add(upperPivot);
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.22, 0.62, 12), shirtMat);
+    torso.position.y = 0.28; torso.castShadow = true; torso.receiveShadow = true;
+    upperPivot.add(torso);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.1, 8), skinMat);
+    neck.position.y = 0.62; neck.castShadow = true;
+    upperPivot.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.235, 16, 14), skinMat);
+    head.position.y = 0.82; head.castShadow = true;
+    upperPivot.add(head);
+
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.245, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+    hair.position.y = 0.855; hair.castShadow = true;
+    upperPivot.add(hair);
+
+    function makeLimbGroup(parent, mat, length, radiusTop, radiusBot, pivotPos) {
+      const pivot = new THREE.Group();
+      pivot.position.copy(pivotPos);
+      const limb = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, length, 8), mat);
+      limb.position.y = -length / 2; limb.castShadow = true;
+      pivot.add(limb);
+      parent.add(pivot);
+      return pivot;
+    }
+    const armL = makeLimbGroup(upperPivot, skinMat, 0.6, 0.075, 0.065, new THREE.Vector3(-0.33, 0.56, 0));
+    const armR = makeLimbGroup(upperPivot, skinMat, 0.6, 0.075, 0.065, new THREE.Vector3(0.33, 0.56, 0));
+    const legL = makeLimbGroup(g, pantsMat, 0.85, 0.105, 0.09, new THREE.Vector3(-0.13, 1.0, 0));
+    const legR = makeLimbGroup(g, pantsMat, 0.85, 0.105, 0.09, new THREE.Vector3(0.13, 1.0, 0));
+
+    function makeFoot(pivot) {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.22), new THREE.MeshStandardMaterial({ color: 0x2b2320, roughness: 0.8 }));
+      foot.position.set(0, -0.85, 0.05); foot.castShadow = true;
+      pivot.add(foot);
+    }
+    makeFoot(legL); makeFoot(legR);
+
+    g.userData.isPerson = true;
+    g.userData.limbs = { armL, armR, legL, legR };
+    g.userData.upperPivot = upperPivot;
+    return g;
+  }
+
+  const people = [];
+  const shirtColors = [0xe57373, 0x64b5f6, 0x81c784, 0xba68c8, 0xffb74d, 0x4db6ac, 0x9575cd, 0xf06292];
+  const skinColors = [0xf2c49b, 0xd9a066, 0xffe0bd, 0xc68863];
+
+  function spawnPerson(x, z) {
+    const group = createPersonGroup(pick(shirtColors), pick(skinColors));
+    group.position.set(x, 0, z);
+    scene.add(group);
+    const entry = { group, home: new THREE.Vector3(x, 0, z), target: null, waitTimer: Math.random() * 2, walkPhase: Math.random() * 10 };
+    people.push(entry);
+    return entry;
+  }
+
+  const initialSpots = [[6, 6], [-6, 6], [6, -6], [-6, -6], [10, 2], [-10, -2]];
+  initialSpots.forEach(([x, z]) => spawnPerson(x, z));
+
+  // ---------- 자동차 ----------
+  const CAR_COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xf5f5f5, 0x424242, 0xff8a65];
+  function createCarMesh(color) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.5, 2.1), new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.35 }));
+    body.position.y = 0.42; body.castShadow = true; g.add(body);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.34, 1.05), new THREE.MeshStandardMaterial({ color: 0xdcebf2, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.88 }));
+    cabin.position.set(0, 0.76, -0.1); cabin.castShadow = true; g.add(cabin);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.85 });
+    function wheel(px, pz) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.24, 10), wheelMat);
+      w.rotation.z = Math.PI / 2; w.position.set(px, 0.22, pz);
+      g.add(w);
+    }
+    wheel(-0.56, 0.68); wheel(0.56, 0.68); wheel(-0.56, -0.68); wheel(0.56, -0.68);
+    const lightMat = new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffe08a, emissiveIntensity: 0.6 });
+    const lightL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.05), lightMat);
+    lightL.position.set(-0.35, 0.42, 1.05); g.add(lightL);
+    const lightR = lightL.clone(); lightR.position.x = 0.35; g.add(lightR);
+    return g;
+  }
+
+  function roadNeighbors(gx, gz) {
+    const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+    return dirs.filter(([dx, dz]) => isRoadCell(gx + dx, gz + dz)).map(([dx, dz]) => [gx + dx, gz + dz]);
+  }
+  function cellCenter(gx, gz) { const [wx, wz] = gridToWorld(gx, gz); return new THREE.Vector3(wx, 0, wz); }
+  function laneOffset(fromGX, fromGZ, toGX, toGZ) {
+    const dx = toGX - fromGX, dz = toGZ - fromGZ;
+    const rx = -dz, rz = dx; // 진행방향 기준 우측
+    const len = Math.hypot(rx, rz) || 1;
+    return { x: (rx / len) * 1.7, z: (rz / len) * 1.7 };
+  }
+
+  const cars = [];
+  function pickNextCarTarget(car) {
+    const neighbors = roadNeighbors(car.gx, car.gz).filter(([nx, nz]) => !(nx === car.fromGX && nz === car.fromGZ));
+    const choices = neighbors.length ? neighbors : roadNeighbors(car.gx, car.gz);
+    if (!choices.length) { car.stuck = true; return; }
+    const [nx, nz] = choices[Math.floor(Math.random() * choices.length)];
+    const axis = (nx !== car.gx) ? 'EW' : 'NS';
+    if (!lightAllows(nx, nz, axis)) return; // 빨간불이면 이번 프레임엔 대기, 다음 프레임에 다시 시도
+    car.fromGX = car.gx; car.fromGZ = car.gz;
+    car.toGX = nx; car.toGZ = nz;
+    car.t = 0;
+  }
+  function spawnCar() {
+    const keys = Object.keys(roadCells);
+    if (!keys.length) return;
+    const [gx, gz] = keys[Math.floor(Math.random() * keys.length)].split(',').map(Number);
+    const mesh = createCarMesh(pick(CAR_COLORS));
+    scene.add(mesh);
+    const car = { mesh, gx, gz, fromGX: gx, fromGZ: gz, toGX: gx, toGZ: gz, t: 1, speed: rand(3.2, 5) };
+    pickNextCarTarget(car);
+    cars.push(car);
+  }
+  for (let i = 0; i < 4; i++) spawnCar();
+
+  function updateCars(delta) {
+    for (const car of cars) {
+      if (car.stuck) { pickNextCarTarget(car); car.stuck = false; continue; }
+      car.t += (delta * car.speed) / GRID;
+      if (car.t >= 1) {
+        car.t = 1;
+        car.gx = car.toGX; car.gz = car.toGZ;
+        pickNextCarTarget(car);
+        continue;
+      }
+      const from = cellCenter(car.fromGX, car.fromGZ);
+      const to = cellCenter(car.toGX, car.toGZ);
+      const offset = laneOffset(car.fromGX, car.fromGZ, car.toGX, car.toGZ);
+      const pos = new THREE.Vector3().lerpVectors(from, to, car.t);
+      pos.x += offset.x; pos.z += offset.z;
+      car.mesh.position.copy(pos);
+      const dir = new THREE.Vector3().subVectors(to, from);
+      if (dir.lengthSq() > 0.0001) car.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+    }
+  }
+
+
+  // ---------- 걷기 애니메이션 ----------
+  const wanderRadius = 5.5;
+  const wanderSpeed = 1.8;
+
+  function updateWalkAnimation(entity, delta, moving) {
+    const limbs = entity.group.userData.limbs;
+    const upperPivot = entity.group.userData.upperPivot;
+    if (!limbs) return;
+    if (moving) {
+      entity.walkPhase += delta * 7;
+      const swing = Math.sin(entity.walkPhase) * 0.48;
+      limbs.legL.rotation.x = swing; limbs.legR.rotation.x = -swing;
+      limbs.armL.rotation.x = -swing * 0.85; limbs.armR.rotation.x = swing * 0.85;
+      if (upperPivot) {
+        const bob = Math.abs(Math.sin(entity.walkPhase)) * 0.035;
+        upperPivot.position.y = 1.0 + bob;
+        upperPivot.rotation.x += (-0.06 - upperPivot.rotation.x) * Math.min(delta * 10, 1);
+      }
+    } else {
+      limbs.legL.rotation.x *= 0.8; limbs.legR.rotation.x *= 0.8;
+      limbs.armL.rotation.x *= 0.8; limbs.armR.rotation.x *= 0.8;
+      if (upperPivot) {
+        upperPivot.position.y += (1.0 - upperPivot.position.y) * 0.2;
+        upperPivot.rotation.x *= 0.8;
+      }
+    }
+  }
+
+  function pickWanderTarget(entity) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const rad = Math.random() * wanderRadius;
+      const tx = entity.home.x + Math.cos(angle) * rad;
+      const tz = entity.home.z + Math.sin(angle) * rad;
+      const [tgx, tgz] = worldToGrid(tx, tz);
+      if (!isRoadCell(tgx, tgz)) return new THREE.Vector3(tx, 0, tz); // 도로 위는 목적지로 고르지 않음
+    }
+    return entity.home.clone(); // 계속 도로만 걸리면 그냥 집 앞으로
+  }
+
+  function wanderStep(entity, delta) {
+    if (entity.waitTimer > 0) {
+      entity.waitTimer -= delta;
+      updateWalkAnimation(entity, delta, false);
+      return;
+    }
+    if (!entity.target) {
+      entity.target = pickWanderTarget(entity);
+      entity.targetTimer = 0;
+    }
+    const toTarget = new THREE.Vector3().subVectors(entity.target, entity.group.position);
+    toTarget.y = 0;
+    const dist = toTarget.length();
+    entity.targetTimer = (entity.targetTimer || 0) + delta;
+    if (dist < 0.15 || entity.targetTimer > 5) {
+      // 목적지에 도착했거나, 5초 넘게 진행이 안 되면(연석 등에 막힘) 포기하고 새 목적지로
+      entity.target = null;
+      entity.waitTimer = 1 + Math.random() * 3;
+      updateWalkAnimation(entity, delta, false);
+    } else {
+      toTarget.normalize();
+      entity.group.position.addScaledVector(toTarget, Math.min(wanderSpeed * delta, dist));
+      entity.group.rotation.y = Math.atan2(toTarget.x, toTarget.z);
+      updateWalkAnimation(entity, delta, true);
+      resolveCollisions(entity.group.position, 0.32);
+    }
+  }
+
+  // ---------- 건물 ----------
+  function addWindow(g, x, y, z, ry) {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.06), new THREE.MeshStandardMaterial({ color: 0x5c4a36, roughness: 0.8 }));
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.03), new THREE.MeshStandardMaterial({ color: 0x9fd0e8, roughness: 0.25, metalness: 0.15, emissive: 0x1b2e3a, emissiveIntensity: 0.15 }));
+    frame.position.set(x, y, z); glass.position.set(x, y, z + (ry === 0 ? 0.04 : -0.04));
+    frame.rotation.y = ry; glass.rotation.y = ry;
+    g.add(frame); g.add(glass);
+  }
+
+  const HOUSE_HALF = 2.25, HOUSE_DOOR_HALF = 0.55, WALL_THICK = 0.22;
+
+  const HOUSE_STYLES = [
+    { wall: 0xf4dcae, roof: 0xb5452b, roofType: 'cone' },
+    { wall: 0xdcd6c9, roof: 0x4a6fa5, roofType: 'cone' },
+    { wall: 0xe3c9a8, roof: 0x3c6e71, roofType: 'flat' },
+    { wall: 0xcfe0d8, roof: 0x7a3b2e, roofType: 'flat' },
+    { wall: 0xf2e2c4, roof: 0x2f4858, roofType: 'twoStory' },
+    { wall: 0xead9c9, roof: 0x8b5e34, roofType: 'twoStory' },
+    { wall: 0xe6ded0, roof: 0x9c4b3f, roofType: 'cone' },
+    { wall: 0xd8e2d4, roof: 0x4a5a3f, roofType: 'flat' }
+  ];
+  // 상점(가게) 스타일 - 일부는 야외 테이블/파라솔이 붙는 카페 느낌으로 랜덤 등장
+  const SHOP_STYLES = [
+    { wall: 0xdce8e3, awning: 0xd94f4f, sign: 0xffd54f, outdoor: false },
+    { wall: 0xf5e6d3, awning: 0x3c6e71, sign: 0xf4c95d, outdoor: true },
+    { wall: 0xe4d9ea, awning: 0x8b5e9c, sign: 0xffffff, outdoor: false },
+    { wall: 0xd9e4f0, awning: 0xe07a3f, sign: 0x2f4858, outdoor: true },
+    { wall: 0xe9d8c3, awning: 0x5b7553, sign: 0x2f4858, outdoor: true },
+    { wall: 0xf0e6da, awning: 0x8b5e34, sign: 0xffffff, outdoor: false }
+  ];
+  const SHOP_NAMES = ['행복마트','우리상회','기쁨상점','동네슈퍼','해피스토어','좋은가게','알뜰상회','미소상점','별빛마트','단골가게','정든상점','하늘마켓','다정상회','포근상점','늘봄가게','싱싱마트'];
+
+  function makeSignTexture(text, bgHex, fgHex) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const bg = '#' + bgHex.toString(16).padStart(6, '0');
+    const fg = '#' + fgHex.toString(16).padStart(6, '0');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, 256, 64);
+    ctx.fillStyle = fg;
+    ctx.font = 'bold 30px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 128, 34);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function houseRoof(style, wallHeight, wallMat, g) {
+    if (style.roofType === 'flat') {
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(HOUSE_HALF * 2 + 0.35, 0.35, HOUSE_HALF * 2 + 0.35), new THREE.MeshStandardMaterial({ color: style.roof, roughness: 0.8 }));
+      roof.position.y = wallHeight + 0.18; roof.castShadow = true;
+      g.add(roof);
+    } else if (style.roofType === 'twoStory') {
+      const inset = 0.4, upperH = 1.5;
+      const upperW = HOUSE_HALF * 2 - inset * 2;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperW), wallMat);
+      upper.position.y = wallHeight + upperH / 2; upper.castShadow = true;
+      g.add(upper);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(upperW * 0.72, 1.1, 4), new THREE.MeshStandardMaterial({ color: style.roof, flatShading: true, roughness: 0.8 }));
+      cap.rotation.y = Math.PI / 4; cap.position.y = wallHeight + upperH + 0.55; cap.castShadow = true;
+      g.add(cap);
+    } else {
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(3.6, 2.2, 4), new THREE.MeshStandardMaterial({ color: style.roof, flatShading: true, roughness: 0.8 }));
+      roof.rotation.y = Math.PI / 4; roof.position.y = wallHeight + 1.1; roof.castShadow = true;
+      g.add(roof);
+    }
+  }
+
+  const BUILD_TYPES = {
+    road: { label: '도로', cost: 20 },
+    house: {
+      label: '집', cost: 100,
+      build: () => {
+        const style = pick(HOUSE_STYLES);
+        const g = new THREE.Group();
+        const wallMat = new THREE.MeshStandardMaterial({ color: style.wall, roughness: 0.85 });
+        const wallHeight = 3;
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(HOUSE_HALF * 2, HOUSE_HALF * 2), new THREE.MeshStandardMaterial({ color: 0xcbb08a, roughness: 0.9 }));
+        floor.rotation.x = -Math.PI / 2; floor.position.y = 0.01; floor.receiveShadow = true; g.add(floor);
+        function wallBox(w, d, px, pz) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, wallHeight, d), wallMat);
+          m.position.set(px, wallHeight / 2, pz); m.castShadow = true; m.receiveShadow = true;
+          g.add(m);
+        }
+        wallBox(HOUSE_HALF * 2 + WALL_THICK, WALL_THICK, 0, -HOUSE_HALF);
+        wallBox(WALL_THICK, HOUSE_HALF * 2 + WALL_THICK, -HOUSE_HALF, 0);
+        wallBox(WALL_THICK, HOUSE_HALF * 2 + WALL_THICK, HOUSE_HALF, 0);
+        const frontSegW = HOUSE_HALF - HOUSE_DOOR_HALF;
+        wallBox(frontSegW, WALL_THICK, -(HOUSE_DOOR_HALF + frontSegW / 2), HOUSE_HALF);
+        wallBox(frontSegW, WALL_THICK, (HOUSE_DOOR_HALF + frontSegW / 2), HOUSE_HALF);
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(HOUSE_DOOR_HALF * 2 + 0.2, 0.15, WALL_THICK + 0.05), new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.8 }));
+        lintel.position.set(0, 2.05, HOUSE_HALF); g.add(lintel);
+        houseRoof(style, wallHeight, wallMat, g);
+
+        // 굴뚝 (랜덤 등장)
+        if (Math.random() < 0.5) {
+          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.0, 0.35), new THREE.MeshStandardMaterial({ color: 0x8a4a3a, roughness: 0.85 }));
+          chimney.position.set(HOUSE_HALF * 0.5, wallHeight + 1.6, -HOUSE_HALF * 0.4);
+          chimney.castShadow = true; g.add(chimney);
+        }
+        // 현관 포치 (랜덤 등장)
+        if (Math.random() < 0.5) {
+          const overhang = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 0.9), new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.8 }));
+          overhang.position.set(0, 2.3, HOUSE_HALF + 0.5); overhang.castShadow = true; g.add(overhang);
+          const pillarMat = new THREE.MeshStandardMaterial({ color: 0xdad0c0, roughness: 0.8 });
+          [-0.7, 0.7].forEach(px => {
+            const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.3, 8), pillarMat);
+            pillar.position.set(px, 1.15, HOUSE_HALF + 0.85); pillar.castShadow = true; g.add(pillar);
+          });
+        }
+
+        addWindow(g, -HOUSE_HALF, 1.7, 0.8, Math.PI / 2);
+        addWindow(g, HOUSE_HALF, 1.7, -0.8, Math.PI / 2);
+        const bed = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 1.0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }));
+        bed.position.set(-1.2, 0.24, -1.5); bed.castShadow = true; bed.receiveShadow = true; g.add(bed);
+        const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.35), new THREE.MeshStandardMaterial({ color: 0xeef3f7 }));
+        pillow.position.set(-1.2, 0.53, -1.85); g.add(pillow);
+        const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.55), new THREE.MeshStandardMaterial({ color: 0x5b84b1 }));
+        blanket.position.set(-1.2, 0.5, -1.3); g.add(blanket);
+        const tvStand = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.45, 0.35), new THREE.MeshStandardMaterial({ color: 0x4a3728, roughness: 0.8 }));
+        tvStand.position.set(1.3, 0.23, -1.85); tvStand.castShadow = true; g.add(tvStand);
+        const tv = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.06), new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.3, emissive: 0x1c3a52, emissiveIntensity: 0.5 }));
+        tv.position.set(1.3, 0.78, -1.9); g.add(tv);
+        const table = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.4, 10), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.8 }));
+        table.position.set(0.5, 0.2, 0.7); table.castShadow = true; g.add(table);
+        return g;
+      }
+    },
+    shop: {
+      label: '상점', cost: 150, income: { interval: [7, 12], amount: [15, 35] },
+      build: () => {
+        const style = pick(SHOP_STYLES);
+        const name = pick(SHOP_NAMES);
+        const g = new THREE.Group();
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(5, 3.4, 5), new THREE.MeshStandardMaterial({ color: style.wall, roughness: 0.85 }));
+        wall.position.y = 1.7; wall.castShadow = true; wall.receiveShadow = true; g.add(wall);
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.3, 1.2), new THREE.MeshStandardMaterial({ color: style.awning, flatShading: true }));
+        awning.position.set(0, 2.6, 2.8); awning.castShadow = true; g.add(awning);
+        const signTex = makeSignTexture(name, style.sign, 0x1a1a1a);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 0.15), new THREE.MeshStandardMaterial({ map: signTex }));
+        sign.position.set(0, 3.6, 2.4); g.add(sign);
+        addWindow(g, -1.7, 1.9, 2.52, 0);
+        addWindow(g, 1.7, 1.9, 2.52, 0);
+        addWindow(g, 2.52, 1.9, 0, Math.PI / 2);
+        if (style.outdoor) {
+          const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.8 }));
+          tableTop.position.set(2.9, 0.75, -1.6); tableTop.castShadow = true; g.add(tableTop);
+          const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.75, 8), new THREE.MeshStandardMaterial({ color: 0x3a3f4b }));
+          tableLeg.position.set(2.9, 0.37, -1.6); g.add(tableLeg);
+          const parasol = new THREE.Mesh(new THREE.ConeGeometry(0.9, 0.5, 10), new THREE.MeshStandardMaterial({ color: style.awning, flatShading: true }));
+          parasol.position.set(2.9, 1.6, -1.6); parasol.castShadow = true; g.add(parasol);
+        }
+        g.userData.shopName = name;
+        return g;
+      }
+    },
+    apartment: {
+      label: '아파트', cost: 280,
+      build: () => {
+        const floors = 4 + Math.floor(Math.random() * 3);
+        const floorH = 1.35;
+        const totalH = floors * floorH;
+        const wallColor = pick([0xd8d3c8, 0xc9d6de, 0xdccbb8, 0xc7d1c2, 0xd3cdd8]);
+        const g = new THREE.Group();
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(4.2, totalH, 4.2), new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.85 }));
+        wall.position.y = totalH / 2; wall.castShadow = true; wall.receiveShadow = true; g.add(wall);
+        for (let f = 0; f < floors; f++) {
+          const wy = f * floorH + floorH * 0.68;
+          addWindow(g, -1.25, wy, 2.12, 0);
+          addWindow(g, 1.25, wy, 2.12, 0);
+          addWindow(g, -2.12, wy, -1.0, Math.PI / 2);
+          addWindow(g, -2.12, wy, 1.0, Math.PI / 2);
+        }
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.6, 10), new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.6, metalness: 0.3 }));
+        tank.position.set(1.2, totalH + 0.32, -1.2); tank.castShadow = true; g.add(tank);
+        const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.9, 0.16), new THREE.MeshStandardMaterial({ color: 0x4a3728, roughness: 0.8 }));
+        doorFrame.position.set(0, 0.95, 2.15); g.add(doorFrame);
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.7), new THREE.MeshStandardMaterial({ color: 0x2f4858, roughness: 0.7 }));
+        canopy.position.set(0, 2.0, 2.5); canopy.castShadow = true; g.add(canopy);
+        g.userData.floors = floors;
+        return g;
+      }
+    },
+    park: {
+      label: '공원', cost: 60,
+      build: () => {
+        const g = new THREE.Group();
+        const grass = new THREE.Mesh(new THREE.CircleGeometry(3.2, 16), new THREE.MeshStandardMaterial({ color: 0x8fca6f, roughness: 0.95 }));
+        grass.rotation.x = -Math.PI / 2; grass.position.y = 0.02; grass.receiveShadow = true; g.add(grass);
+        const pond = new THREE.Mesh(new THREE.CircleGeometry(0.9, 16), new THREE.MeshStandardMaterial({ color: 0x5fa8d3, roughness: 0.2, metalness: 0.1 }));
+        pond.rotation.x = -Math.PI / 2; pond.position.set(0.8, 0.03, 0.6); g.add(pond);
+        function parkTree(px, pz) {
+          const tg = new THREE.Group();
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.4, 6), new THREE.MeshStandardMaterial({ color: 0x6b4226, flatShading: true }));
+          trunk.position.y = 0.7; trunk.castShadow = true; tg.add(trunk);
+          const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 0), new THREE.MeshStandardMaterial({ color: 0x5aa858, flatShading: true }));
+          leaves.position.y = 1.85; leaves.castShadow = true; tg.add(leaves);
+          tg.position.set(px, 0, pz);
+          g.add(tg);
+        }
+        parkTree(-1.8, -1.2); parkTree(-2.2, 1.4); parkTree(2.0, -1.6);
+        const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.4), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.85 }));
+        benchSeat.position.set(-0.6, 0.45, 1.8); benchSeat.castShadow = true; g.add(benchSeat);
+        const benchBack = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.4, 0.06), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.85 }));
+        benchBack.position.set(-0.6, 0.68, 1.98); g.add(benchBack);
+        return g;
+      }
+    }
+  };
+
+  function registerHouseColliders(wx, wz, theta) {
+    const half = HOUSE_HALF, t = WALL_THICK, doorHalf = HOUSE_DOOR_HALF;
+    const rects = [
+      [-half - t / 2, half + t / 2, -half - t / 2, -half + t / 2],
+      [-half - t / 2, -half + t / 2, -half - t / 2, half + t / 2],
+      [half - t / 2, half + t / 2, -half - t / 2, half + t / 2],
+      [-half - t / 2, -doorHalf, half - t / 2, half + t / 2],
+      [doorHalf, half + t / 2, half - t / 2, half + t / 2]
+    ];
+    for (const [lminX, lmaxX, lminZ, lmaxZ] of rects) {
+      const r = rotateRectToWorld(lminX, lmaxX, lminZ, lmaxZ, wx, wz, theta);
+      addBoxCollider(r.minX, r.maxX, r.minZ, r.maxZ);
+    }
+  }
+
+  let money = 1000;
+  const moneyVal = document.getElementById('moneyVal');
+  const popVal = document.getElementById('popVal');
+  function updateStats() {
+    moneyVal.textContent = money;
+    popVal.textContent = people.length;
+  }
+  updateStats();
+
+  const buildings = [];
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(showToast._h);
+    showToast._h = setTimeout(() => t.classList.remove('show'), 1400);
+  }
+
+  // ---------- 건물 위에 뜨는 연한 플로팅 텍스트 (수익 표시용) ----------
+  const floatingTexts = [];
+  function spawnFloatingText(worldPos, text, hexColor) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 56;
+    const ctx = canvas.getContext('2d');
+    ctx.font = '600 30px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(' + ((hexColor >> 16) & 255) + ',' + ((hexColor >> 8) & 255) + ',' + (hexColor & 255) + ',0.85)';
+    ctx.fillText(text, 80, 28);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.85, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.6, 0.9, 1);
+    sprite.position.copy(worldPos).add(new THREE.Vector3(0, 4.2, 0));
+    scene.add(sprite);
+    floatingTexts.push({ sprite, mat, life: 0, duration: 1.8 });
+  }
+  function updateFloatingTexts(delta) {
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+      const f = floatingTexts[i];
+      f.life += delta;
+      f.sprite.position.y += delta * 0.55;
+      f.mat.opacity = 0.85 * (1 - f.life / f.duration);
+      if (f.life >= f.duration) {
+        scene.remove(f.sprite);
+        floatingTexts.splice(i, 1);
+      }
+    }
+  }
+
+  // ---------- 건설 애니메이션 (시간을 두고 서서히 올라오는 연출) ----------
+  const CONSTRUCTION_DURATION = 1.6;
+  const constructingMeshes = [];
+  function playConstructionAnim(mesh, duration) {
+    mesh.scale.set(1, 0.02, 1);
+    constructingMeshes.push({ mesh, t: 0, duration });
+  }
+  function updateConstruction(delta) {
+    for (let i = constructingMeshes.length - 1; i >= 0; i--) {
+      const c = constructingMeshes[i];
+      c.t += delta;
+      const k = Math.min(c.t / c.duration, 1);
+      c.mesh.scale.y = 0.02 + 0.98 * k;
+      if (k >= 1) constructingMeshes.splice(i, 1);
+    }
+  }
+
+  function placeBuilding(type, gx, gz, rotation) {
+    const [wx, wz] = gridToWorld(gx, gz);
+
+    if (type === 'road') {
+      placeRoadTile(gx, gz);
+      showToast('도로를 놓았어요');
+      return;
+    }
+
+    const def = BUILD_TYPES[type];
+    const mesh = def.build();
+    mesh.rotation.y = rotation || 0;
+    mesh.position.set(wx, 0, wz);
+    scene.add(mesh);
+    playConstructionAnim(mesh, CONSTRUCTION_DURATION);
+    markOccupied(gx, gz);
+    const entry = { type, gx, gz, mesh, wx, wz };
+    const settleDelay = CONSTRUCTION_DURATION * 1000 + 200;
+
+    // 출입구 앞 도로 쪽에 횡단보도 생성
+    const roadSide = findRoadNeighborSide(gx, gz);
+    if (roadSide) {
+      crosswalkEdges[edgeKey(roadSide.rgx, roadSide.rgz, roadSide.side)] = true;
+      refreshEdges(roadSide.rgx, roadSide.rgz);
+    }
+
+    if (type === 'house') {
+      setTimeout(() => {
+        registerHouseColliders(wx, wz, rotation || 0);
+        spawnPerson(wx + 2, wz + 2);
+        updateStats();
+        showToast('새 주민이 입주했어요!');
+      }, settleDelay);
+    } else if (type === 'apartment') {
+      setTimeout(() => {
+        addBoxCollider(wx - 2.3, wx + 2.3, wz - 2.3, wz + 2.3);
+        const numResidents = 3 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < numResidents; i++) {
+          setTimeout(() => {
+            spawnPerson(wx + 2 + i * 0.35, wz + 2);
+            updateStats();
+          }, i * 450);
+        }
+        showToast('아파트 완공! 새 주민들이 입주해요');
+      }, settleDelay);
+    } else if (type === 'park') {
+      setTimeout(() => showToast('공원이 완성됐어요!'), settleDelay);
+    } else {
+      setTimeout(() => {
+        addBoxCollider(wx - 2.4, wx + 2.4, wz - 2.4, wz + 2.4);
+        entry.incomeTimer = rand(4, 8);
+        entry.incomeRate = def.income;
+        entry.name = mesh.userData.shopName || def.label;
+        showToast(entry.name + ' 완공! 손님이 찾아오면 수익이 생겨요');
+      }, settleDelay);
+    }
+    buildings.push(entry);
+  }
+
+  function updateShopIncome(delta) {
+    for (const b of buildings) {
+      if (!b.incomeRate) continue;
+      b.incomeTimer -= delta;
+      if (b.incomeTimer <= 0) {
+        const amt = Math.round(rand(b.incomeRate.amount[0], b.incomeRate.amount[1]));
+        money += amt;
+        updateStats();
+        spawnFloatingText(new THREE.Vector3(b.wx, 0, b.wz), '+' + amt + '원', 0xffe08a);
+        b.incomeTimer = rand(b.incomeRate.interval[0], b.incomeRate.interval[1]);
+      }
+    }
+  }
+
+
+  // ---------- 카메라: 쿼터뷰 자유 카메라 ----------
+  let camYaw = Math.PI / 4;
+  let camPitch = 1.05;
+  let camDist = 26;
+  const ZOOM_MIN = 6;
+  const ZOOM_MAX = 130;
+  const freeCamTarget = new THREE.Vector3(0, 0, 10);
+
+  function isInPaletteZone(x, y) { return !placing && x > window.innerWidth - 90; }
+  function isInBottomUI(x, y) { return placing && y > window.innerHeight - 140 && x > window.innerWidth / 2 - 140 && x < window.innerWidth / 2 + 140; }
+
+  function panFreeCam(dx, dy) {
+    const panScale = camDist * 0.0028;
+    const right = new THREE.Vector3(Math.cos(camYaw), 0, -Math.sin(camYaw));
+    const fwd = new THREE.Vector3(Math.sin(camYaw), 0, Math.cos(camYaw));
+    freeCamTarget.addScaledVector(right, dx * panScale);
+    freeCamTarget.addScaledVector(fwd, dy * panScale);
+    freeCamTarget.x = clamp(freeCamTarget.x, -120, 120);
+    freeCamTarget.z = clamp(freeCamTarget.z, -120, 120);
+  }
+
+  const activeTouches = {};
+  let pinchStartDist = null, pinchStartCamDist = null, pinchStartAngle = null, pinchStartCamYaw = null;
+  let lookId = null, lastLookX = 0, lastLookY = 0;
+
+  function touchDistance(ids) { const a = activeTouches[ids[0]], b = activeTouches[ids[1]]; return Math.hypot(a.x - b.x, a.y - b.y); }
+  function touchAngle(ids) { const a = activeTouches[ids[0]], b = activeTouches[ids[1]]; return Math.atan2(b.y - a.y, b.x - a.x); }
+  function setZoom(v) { camDist = clamp(v, ZOOM_MIN, ZOOM_MAX); }
+
+  renderer.domElement.addEventListener('touchstart', (e) => {
+    for (const t of e.changedTouches) {
+      if (isInPaletteZone(t.clientX, t.clientY) || isInBottomUI(t.clientX, t.clientY)) continue;
+      activeTouches[t.identifier] = { x: t.clientX, y: t.clientY };
+    }
+    const ids = Object.keys(activeTouches);
+    if (ids.length >= 2) {
+      lookId = null;
+      pinchStartDist = touchDistance(ids.slice(0, 2));
+      pinchStartCamDist = camDist;
+      pinchStartAngle = touchAngle(ids.slice(0, 2));
+      pinchStartCamYaw = camYaw;
+    } else if (ids.length === 1 && lookId === null) {
+      lookId = parseInt(ids[0]);
+      lastLookX = activeTouches[ids[0]].x; lastLookY = activeTouches[ids[0]].y;
+    }
+  }, { passive: false });
+
+  renderer.domElement.addEventListener('touchmove', (e) => {
+    for (const t of e.changedTouches) {
+      if (activeTouches[t.identifier]) activeTouches[t.identifier] = { x: t.clientX, y: t.clientY };
+    }
+    const ids = Object.keys(activeTouches);
+    if (ids.length >= 2 && pinchStartDist) {
+      const newDist = touchDistance(ids.slice(0, 2));
+      setZoom(pinchStartCamDist * (pinchStartDist / newDist));
+      const newAngle = touchAngle(ids.slice(0, 2));
+      camYaw = pinchStartCamYaw + (newAngle - pinchStartAngle);
+      return;
+    }
+    for (const t of e.changedTouches) {
+      if (t.identifier === lookId) {
+        const dx = t.clientX - lastLookX, dy = t.clientY - lastLookY;
+        lastLookX = t.clientX; lastLookY = t.clientY;
+        panFreeCam(dx, dy);
+      }
+    }
+  }, { passive: false });
+
+  renderer.domElement.addEventListener('touchend', (e) => {
+    for (const t of e.changedTouches) delete activeTouches[t.identifier];
+    const ids = Object.keys(activeTouches);
+    if (ids.length < 2) { pinchStartDist = null; pinchStartCamDist = null; pinchStartAngle = null; pinchStartCamYaw = null; }
+    if (ids.length === 1) { lookId = parseInt(ids[0]); lastLookX = activeTouches[ids[0]].x; lastLookY = activeTouches[ids[0]].y; }
+    else if (ids.length === 0) { lookId = null; }
+  }, { passive: false });
+
+  let mouseDrag = false;
+  renderer.domElement.addEventListener('mousedown', (e) => {
+    if (isInPaletteZone(e.clientX, e.clientY) || isInBottomUI(e.clientX, e.clientY)) return;
+    mouseDrag = true; lastLookX = e.clientX; lastLookY = e.clientY;
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!mouseDrag) return;
+    const dx = e.clientX - lastLookX, dy = e.clientY - lastLookY;
+    lastLookX = e.clientX; lastLookY = e.clientY;
+    panFreeCam(dx, dy);
+  });
+  window.addEventListener('mouseup', () => { mouseDrag = false; });
+  renderer.domElement.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    setZoom(camDist + e.deltaY * 0.03);
+  }, { passive: false });
+
+  function updateCamera() {
+    const offsetX = Math.sin(camYaw) * Math.cos(camPitch) * camDist;
+    const offsetZ = Math.cos(camYaw) * Math.cos(camPitch) * camDist;
+    const offsetY = Math.sin(camPitch) * camDist + 1.4;
+    camera.position.set(freeCamTarget.x - offsetX, offsetY, freeCamTarget.z - offsetZ);
+    camera.lookAt(freeCamTarget);
+  }
+
+  // ---------- 건설(배치) 로직 ----------
+  let selectedType = null;
+  let placing = false;
+  let ghostMesh = null;
+  let ghostValid = false;
+  let ghostGrid = [0, 0];
+  let ghostRotation = 0;
+
+  const buildPalette = document.getElementById('buildPalette');
+  const placeControls = document.getElementById('placeControls');
+  const crosshair = document.getElementById('crosshair');
+  const raycaster = new THREE.Raycaster();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  function tintMesh(mesh, color) {
+    mesh.traverse((obj) => {
+      if (obj.isMesh) {
+        if (!obj.userData.origMat) obj.userData.origMat = obj.material;
+        obj.material = obj.userData.origMat.clone();
+        obj.material.transparent = true;
+        obj.material.opacity = 0.55;
+        obj.material.color.set(color);
+      }
+    });
+  }
+
+  function makeGhostMesh(type) {
+    if (type === 'road') {
+      const g = new THREE.Group();
+      const tile = new THREE.Mesh(new THREE.PlaneGeometry(GRID, GRID), roadMat.clone());
+      tile.rotation.x = -Math.PI / 2; tile.position.y = 0.02;
+      g.add(tile);
+      return g;
+    }
+    return BUILD_TYPES[type].build();
+  }
+
+  function selectBuildType(type) {
+    selectedType = type;
+    document.querySelectorAll('.buildOption').forEach(el => el.classList.toggle('selected', el.dataset.type === type));
+    if (ghostMesh) { scene.remove(ghostMesh); ghostMesh = null; }
+    ghostMesh = makeGhostMesh(type);
+    tintMesh(ghostMesh, 0x66ff99);
+    ghostMesh.castShadow = false;
+    scene.add(ghostMesh);
+    placing = true;
+    placeControls.classList.add('open');
+    buildPalette.style.display = 'none';
+    crosshair.style.display = 'block';
+  }
+  document.querySelectorAll('.buildOption').forEach(el => {
+    el.addEventListener('click', () => selectBuildType(el.dataset.type));
+    el.addEventListener('touchstart', (e) => { e.preventDefault(); selectBuildType(el.dataset.type); }, { passive: false });
+  });
+
+  function stopPlacing() {
+    placing = false;
+    selectedType = null;
+    placeControls.classList.remove('open');
+    buildPalette.style.display = 'flex';
+    crosshair.style.display = 'none';
+    document.querySelectorAll('.buildOption').forEach(el => el.classList.remove('selected'));
+    if (ghostMesh) { scene.remove(ghostMesh); ghostMesh = null; }
+  }
+
+  function updateGhostPosition() {
+    if (!placing || !ghostMesh) return;
+    raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+    const hit = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(groundPlane, hit)) return;
+    const [gx, gz] = worldToGrid(hit.x, hit.z);
+    ghostGrid = [gx, gz];
+    const [wx, wz] = gridToWorld(gx, gz);
+    const inBounds = Math.abs(wx) < 115 && Math.abs(wz) < 115;
+
+    if (selectedType === 'road') {
+      ghostMesh.position.set(wx, 0, wz);
+      ghostRotation = 0;
+      ghostValid = inBounds && !isOccupied(gx, gz) && hasAdjacentRoad(gx, gz);
+    } else {
+      const rot = getFacingRotation(gx, gz);
+      ghostMesh.position.set(wx, 0, wz);
+      ghostMesh.rotation.y = rot || 0;
+      ghostRotation = rot || 0;
+      ghostValid = inBounds && !isOccupied(gx, gz) && rot !== null;
+    }
+    tintMesh(ghostMesh, ghostValid ? 0x66ff99 : 0xff6666);
+  }
+
+  const confirmBtn = document.getElementById('confirmBtn');
+  const cancelBtn = document.getElementById('cancelBtn');
+  function confirmPlacement() {
+    if (!placing || !ghostValid || !selectedType) { showToast('여기엔 지을 수 없어요'); return; }
+    const cost = BUILD_TYPES[selectedType].cost;
+    if (money < cost) { showToast('자금이 부족해요'); return; }
+    money -= cost;
+    updateStats();
+    placeBuilding(selectedType, ghostGrid[0], ghostGrid[1], ghostRotation);
+    stopPlacing();
+  }
+  confirmBtn.addEventListener('click', confirmPlacement);
+  confirmBtn.addEventListener('touchstart', (e) => { e.preventDefault(); confirmPlacement(); }, { passive: false });
+  cancelBtn.addEventListener('click', stopPlacing);
+  cancelBtn.addEventListener('touchstart', (e) => { e.preventDefault(); stopPlacing(); }, { passive: false });
+
+  // ---------- 애니메이션 루프 ----------
+  const clock = new THREE.Clock();
+  function animate() {
+    requestAnimationFrame(animate);
+    const delta = Math.min(clock.getDelta(), 0.05);
+    for (const p of people) wanderStep(p, delta);
+    updateCars(delta);
+    updateTrafficLights(delta);
+    updateShopIncome(delta);
+    updateFloatingTexts(delta);
+    updateConstruction(delta);
+    updateCamera();
+    updateGhostPosition();
+    renderer.render(scene, camera);
+  }
+  animate();
+});
+</script>
+</body>
+</html>
