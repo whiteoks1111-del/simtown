@@ -24,8 +24,15 @@
   }
   #stats b { color: #ffd54f; }
 
+  #saveBar { display: flex; gap: 6px; pointer-events: auto; align-self: flex-start; margin-left: 8px; }
+  .saveBtn {
+    width: 34px; height: 34px; border-radius: 8px; background: rgba(20,20,30,0.55); backdrop-filter: blur(4px);
+    display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3); cursor: pointer; user-select: none;
+  }
+
   #ui {
-    position: fixed; top: 56px; left: 12px; color: #fff;
+    position: fixed; top: 100px; left: 12px; color: #fff;
     background: rgba(20,20,30,0.5); backdrop-filter: blur(4px);
     padding: 8px 12px; border-radius: 10px; font-size: 11px; line-height: 1.5;
     max-width: 190px; pointer-events: none;
@@ -78,7 +85,12 @@
 <div id="topBar">
   <div id="stats">
     자금: <b><span id="moneyVal">1000</span>원</b><br>
-    인구: <b><span id="popVal">0</span>명</b>
+    인구: <b><span id="popVal">0</span>명</b><br>
+    시각: <b><span id="clockVal">☀️ 10:04</span></b>
+  </div>
+  <div id="saveBar">
+    <div class="saveBtn" id="saveBtnEl" title="저장">💾</div>
+    <div class="saveBtn" id="resetBtnEl" title="처음부터">🔄</div>
   </div>
 </div>
 <div id="ui">
@@ -91,9 +103,11 @@
 
 <div id="buildPalette">
   <div class="buildOption" data-type="road"><span class="emoji">🛣️</span>도로<br>20원</div>
+  <div class="buildOption" data-type="alley"><span class="emoji">🚶</span>골목길<br>8원</div>
   <div class="buildOption" data-type="house"><span class="emoji">🏠</span>집<br>100원</div>
   <div class="buildOption" data-type="apartment"><span class="emoji">🏢</span>아파트<br>280원</div>
   <div class="buildOption" data-type="shop"><span class="emoji">🏪</span>상점<br>150원</div>
+  <div class="buildOption" data-type="school"><span class="emoji">🏫</span>학교<br>220원</div>
   <div class="buildOption" data-type="park"><span class="emoji">🌳</span>공원<br>60원</div>
 </div>
 
@@ -114,6 +128,13 @@ window.addEventListener('load', function() {
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
   function rand(min, max) { return min + Math.random() * (max - min); }
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function pickIndex(arr) { return Math.floor(Math.random() * arr.length); }
+
+  // ---------- 저장/불러오기 ----------
+  const SAVE_KEY = 'simtown_save_v1';
+  function hasSavedGame() {
+    try { return !!localStorage.getItem(SAVE_KEY); } catch (e) { return false; }
+  }
 
   // ---------- 기본 세팅 ----------
   const scene = new THREE.Scene();
@@ -222,20 +243,25 @@ window.addEventListener('load', function() {
   }
 
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x54585c, roughness: 0.95 });
+  const alleyMat = new THREE.MeshStandardMaterial({ color: 0xcabd9e, roughness: 0.95 });
   const laneMat = new THREE.MeshStandardMaterial({ color: 0xdedede, roughness: 0.8 });
   const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.9 });
   const crosswalkMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7 });
   const roadTiles = {}; // key -> { laneGroup }
+  const roadKind = {}; // key -> 'road' | 'alley'
   const edgeFeatures = {}; // "gx,gz:side" -> { mesh }
   const crosswalkEdges = {}; // "gx,gz:side" -> true
   function edgeKey(gx, gz, side) { return gx + ',' + gz + ':' + side; }
+  function isAlleyCell(gx, gz) { return roadKind[gridKey(gx, gz)] === 'alley'; }
+  function isDrivable(gx, gz) { return isRoadCell(gx, gz) && !isAlleyCell(gx, gz); }
 
   function buildLaneGroup(gx, gz) {
+    const group = new THREE.Group();
+    if (isAlleyCell(gx, gz)) return group; // 골목길은 차선 표시가 없음
     const hasN = isRoadCell(gx, gz + 1), hasS = isRoadCell(gx, gz - 1);
     const hasE = isRoadCell(gx + 1, gz), hasW = isRoadCell(gx - 1, gz);
     const vertical = hasN || hasS;
     const horizontal = hasE || hasW;
-    const group = new THREE.Group();
     if (horizontal || (!vertical && !horizontal)) {
       const lane = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 0.85, 0.5), laneMat);
       lane.rotation.x = -Math.PI / 2; lane.position.y = 0.02;
@@ -352,10 +378,10 @@ window.addEventListener('load', function() {
   }
   function ensureTrafficLight(gx, gz) {
     const key = gridKey(gx, gz);
-    if (intersections[key] || !isRoadCell(gx, gz)) return;
-    const hasN = isRoadCell(gx, gz + 1), hasS = isRoadCell(gx, gz - 1);
-    const hasE = isRoadCell(gx + 1, gz), hasW = isRoadCell(gx - 1, gz);
-    if (!((hasN || hasS) && (hasE || hasW))) return; // 교차로가 아니면 신호등 없음
+    if (intersections[key] || !isDrivable(gx, gz)) return;
+    const hasN = isDrivable(gx, gz + 1), hasS = isDrivable(gx, gz - 1);
+    const hasE = isDrivable(gx + 1, gz), hasW = isDrivable(gx - 1, gz);
+    if (!((hasN || hasS) && (hasE || hasW))) return; // 차량 도로끼리의 교차로가 아니면 신호등 없음
     const [wx, wz] = gridToWorld(gx, gz);
     const mesh = createTrafficLightMesh();
     mesh.position.set(wx - 3.3, 0, wz - 3.3);
@@ -381,13 +407,15 @@ window.addEventListener('load', function() {
     return ctrl.phase === axis;
   }
 
-  function placeRoadTile(gx, gz) {
+  function placeRoadTile(gx, gz, kind) {
+    kind = kind || 'road';
     const [wx, wz] = gridToWorld(gx, gz);
-    const tile = new THREE.Mesh(new THREE.PlaneGeometry(GRID, GRID), roadMat);
+    const tile = new THREE.Mesh(new THREE.PlaneGeometry(GRID, GRID), kind === 'alley' ? alleyMat : roadMat);
     tile.rotation.x = -Math.PI / 2; tile.position.set(wx, 0.015, wz);
     tile.receiveShadow = true;
     scene.add(tile);
     roadCells[gridKey(gx, gz)] = true;
+    roadKind[gridKey(gx, gz)] = kind;
     markOccupied(gx, gz);
 
     const laneGroup = buildLaneGroup(gx, gz);
@@ -405,8 +433,10 @@ window.addEventListener('load', function() {
     ensureTrafficLight(gx, gz + 1); ensureTrafficLight(gx, gz - 1);
     ensureTrafficLight(gx + 1, gz); ensureTrafficLight(gx - 1, gz);
   }
-  // 시작 도로 (십자 모양) - 여기서부터 마을을 확장
-  [[0,0],[1,0],[-1,0],[0,1],[0,-1]].forEach(([gx, gz]) => placeRoadTile(gx, gz));
+  // 시작 도로 (십자 모양) - 여기서부터 마을을 확장 (저장된 마을이 있으면 나중에 loadGame()이 대신 복원함)
+  if (!hasSavedGame()) {
+    [[0,0],[1,0],[-1,0],[0,1],[0,-1]].forEach(([gx, gz]) => placeRoadTile(gx, gz));
+  }
 
   function makeTree(x, z) {
     const group = new THREE.Group();
@@ -487,13 +517,18 @@ window.addEventListener('load', function() {
     const group = createPersonGroup(pick(shirtColors), pick(skinColors));
     group.position.set(x, 0, z);
     scene.add(group);
-    const entry = { group, home: new THREE.Vector3(x, 0, z), target: null, waitTimer: Math.random() * 2, walkPhase: Math.random() * 10 };
+    const entry = {
+      group, home: new THREE.Vector3(x, 0, z), target: null, waitTimer: Math.random() * 2, walkPhase: Math.random() * 10,
+      job: null, base: null, scheduleJitter: rand(-0.04, 0.04)
+    };
     people.push(entry);
     return entry;
   }
 
-  const initialSpots = [[6, 6], [-6, 6], [6, -6], [-6, -6], [10, 2], [-10, -2]];
-  initialSpots.forEach(([x, z]) => spawnPerson(x, z));
+  if (!hasSavedGame()) {
+    const initialSpots = [[6, 6], [-6, 6], [6, -6], [-6, -6], [10, 2], [-10, -2]];
+    initialSpots.forEach(([x, z]) => spawnPerson(x, z));
+  }
 
   // ---------- 자동차 ----------
   const CAR_COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xf5f5f5, 0x424242, 0xff8a65];
@@ -519,7 +554,7 @@ window.addEventListener('load', function() {
 
   function roadNeighbors(gx, gz) {
     const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]];
-    return dirs.filter(([dx, dz]) => isRoadCell(gx + dx, gz + dz)).map(([dx, dz]) => [gx + dx, gz + dz]);
+    return dirs.filter(([dx, dz]) => isDrivable(gx + dx, gz + dz)).map(([dx, dz]) => [gx + dx, gz + dz]);
   }
   function cellCenter(gx, gz) { const [wx, wz] = gridToWorld(gx, gz); return new THREE.Vector3(wx, 0, wz); }
   function laneOffset(fromGX, fromGZ, toGX, toGZ) {
@@ -542,7 +577,7 @@ window.addEventListener('load', function() {
     car.t = 0;
   }
   function spawnCar() {
-    const keys = Object.keys(roadCells);
+    const keys = Object.keys(roadCells).filter(k => roadKind[k] !== 'alley');
     if (!keys.length) return;
     const [gx, gz] = keys[Math.floor(Math.random() * keys.length)].split(',').map(Number);
     const mesh = createCarMesh(pick(CAR_COLORS));
@@ -603,19 +638,36 @@ window.addEventListener('load', function() {
     }
   }
 
+  // ---------- 주민 일과(출근/퇴근) ----------
+  const WORK_START = 0.33; // 하루 중 출근 시각 (0=자정, 0.5=정오)
+  const WORK_END = 0.74;   // 퇴근 시각
+  function updateResidentSchedule(entity) {
+    let base = entity.home;
+    if (entity.job) {
+      const t = ((dayTime + entity.scheduleJitter) % 1 + 1) % 1;
+      if (t > WORK_START && t < WORK_END) base = entity.job.mesh.position;
+    }
+    if (!entity.base || entity.base.distanceToSquared(base) > 0.01) {
+      entity.base = base.clone ? base.clone() : new THREE.Vector3(base.x, 0, base.z);
+      entity.target = null; // 기준 위치가 바뀌면(출근/퇴근) 새 목적지를 향해 걷기 시작
+    }
+  }
+
   function pickWanderTarget(entity) {
+    const base = entity.base || entity.home;
     for (let attempt = 0; attempt < 6; attempt++) {
       const angle = Math.random() * Math.PI * 2;
       const rad = Math.random() * wanderRadius;
-      const tx = entity.home.x + Math.cos(angle) * rad;
-      const tz = entity.home.z + Math.sin(angle) * rad;
+      const tx = base.x + Math.cos(angle) * rad;
+      const tz = base.z + Math.sin(angle) * rad;
       const [tgx, tgz] = worldToGrid(tx, tz);
       if (!isRoadCell(tgx, tgz)) return new THREE.Vector3(tx, 0, tz); // 도로 위는 목적지로 고르지 않음
     }
-    return entity.home.clone(); // 계속 도로만 걸리면 그냥 집 앞으로
+    return base.clone(); // 계속 도로만 걸리면 그냥 기준 위치 앞으로
   }
 
   function wanderStep(entity, delta) {
+    updateResidentSchedule(entity);
     if (entity.waitTimer > 0) {
       entity.waitTimer -= delta;
       updateWalkAnimation(entity, delta, false);
@@ -644,15 +696,19 @@ window.addEventListener('load', function() {
   }
 
   // ---------- 건물 ----------
+  const windowMaterials = []; // 밤에 창문이 밝아지는 연출을 위해 모든 창 유리 재질을 모아둠
   function addWindow(g, x, y, z, ry) {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.06), new THREE.MeshStandardMaterial({ color: 0x5c4a36, roughness: 0.8 }));
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.03), new THREE.MeshStandardMaterial({ color: 0x9fd0e8, roughness: 0.25, metalness: 0.15, emissive: 0x1b2e3a, emissiveIntensity: 0.15 }));
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x9fd0e8, roughness: 0.25, metalness: 0.15, emissive: 0x1b2e3a, emissiveIntensity: 0.15 });
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.03), glassMat);
     frame.position.set(x, y, z); glass.position.set(x, y, z + (ry === 0 ? 0.04 : -0.04));
     frame.rotation.y = ry; glass.rotation.y = ry;
     g.add(frame); g.add(glass);
+    windowMaterials.push(glassMat);
   }
 
   const HOUSE_HALF = 2.25, HOUSE_DOOR_HALF = 0.55, WALL_THICK = 0.22;
+  const SHOP_HALF = 2.5, SHOP_DOOR_HALF = 0.85;
 
   const HOUSE_STYLES = [
     { wall: 0xf4dcae, roof: 0xb5452b, roofType: 'cone' },
@@ -714,10 +770,14 @@ window.addEventListener('load', function() {
 
   const BUILD_TYPES = {
     road: { label: '도로', cost: 20 },
+    alley: { label: '골목길', cost: 8 },
     house: {
       label: '집', cost: 100,
-      build: () => {
-        const style = pick(HOUSE_STYLES);
+      build: (data) => {
+        const styleIdx = data ? data.styleIdx : pickIndex(HOUSE_STYLES);
+        const hasChimney = data ? data.hasChimney : Math.random() < 0.5;
+        const hasPorch = data ? data.hasPorch : Math.random() < 0.5;
+        const style = HOUSE_STYLES[styleIdx];
         const g = new THREE.Group();
         const wallMat = new THREE.MeshStandardMaterial({ color: style.wall, roughness: 0.85 });
         const wallHeight = 3;
@@ -739,13 +799,13 @@ window.addEventListener('load', function() {
         houseRoof(style, wallHeight, wallMat, g);
 
         // 굴뚝 (랜덤 등장)
-        if (Math.random() < 0.5) {
+        if (hasChimney) {
           const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.0, 0.35), new THREE.MeshStandardMaterial({ color: 0x8a4a3a, roughness: 0.85 }));
           chimney.position.set(HOUSE_HALF * 0.5, wallHeight + 1.6, -HOUSE_HALF * 0.4);
           chimney.castShadow = true; g.add(chimney);
         }
         // 현관 포치 (랜덤 등장)
-        if (Math.random() < 0.5) {
+        if (hasPorch) {
           const overhang = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 0.9), new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.8 }));
           overhang.position.set(0, 2.3, HOUSE_HALF + 0.5); overhang.castShadow = true; g.add(overhang);
           const pillarMat = new THREE.MeshStandardMaterial({ color: 0xdad0c0, roughness: 0.8 });
@@ -769,17 +829,33 @@ window.addEventListener('load', function() {
         tv.position.set(1.3, 0.78, -1.9); g.add(tv);
         const table = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.4, 10), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.8 }));
         table.position.set(0.5, 0.2, 0.7); table.castShadow = true; g.add(table);
+        g.userData.genData = { styleIdx, hasChimney, hasPorch };
         return g;
       }
     },
     shop: {
       label: '상점', cost: 150, income: { interval: [7, 12], amount: [15, 35] },
-      build: () => {
-        const style = pick(SHOP_STYLES);
-        const name = pick(SHOP_NAMES);
+      build: (data) => {
+        const styleIdx = data ? data.styleIdx : pickIndex(SHOP_STYLES);
+        const nameIdx = data ? data.nameIdx : pickIndex(SHOP_NAMES);
+        const style = SHOP_STYLES[styleIdx];
+        const name = SHOP_NAMES[nameIdx];
         const g = new THREE.Group();
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(5, 3.4, 5), new THREE.MeshStandardMaterial({ color: style.wall, roughness: 0.85 }));
-        wall.position.y = 1.7; wall.castShadow = true; wall.receiveShadow = true; g.add(wall);
+        const wallMat = new THREE.MeshStandardMaterial({ color: style.wall, roughness: 0.85 });
+        const wallHeight = 3.4;
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(SHOP_HALF * 2, SHOP_HALF * 2), new THREE.MeshStandardMaterial({ color: 0xd7cdb8, roughness: 0.9 }));
+        floor.rotation.x = -Math.PI / 2; floor.position.y = 0.01; floor.receiveShadow = true; g.add(floor);
+        function wallBox(w, d, px, pz) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, wallHeight, d), wallMat);
+          m.position.set(px, wallHeight / 2, pz); m.castShadow = true; m.receiveShadow = true;
+          g.add(m);
+        }
+        wallBox(SHOP_HALF * 2 + WALL_THICK, WALL_THICK, 0, -SHOP_HALF);
+        wallBox(WALL_THICK, SHOP_HALF * 2 + WALL_THICK, -SHOP_HALF, 0);
+        wallBox(WALL_THICK, SHOP_HALF * 2 + WALL_THICK, SHOP_HALF, 0);
+        const frontSegW = SHOP_HALF - SHOP_DOOR_HALF;
+        wallBox(frontSegW, WALL_THICK, -(SHOP_DOOR_HALF + frontSegW / 2), SHOP_HALF);
+        wallBox(frontSegW, WALL_THICK, (SHOP_DOOR_HALF + frontSegW / 2), SHOP_HALF);
         const awning = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.3, 1.2), new THREE.MeshStandardMaterial({ color: style.awning, flatShading: true }));
         awning.position.set(0, 2.6, 2.8); awning.castShadow = true; g.add(awning);
         const signTex = makeSignTexture(name, style.sign, 0x1a1a1a);
@@ -788,6 +864,24 @@ window.addEventListener('load', function() {
         addWindow(g, -1.7, 1.9, 2.52, 0);
         addWindow(g, 1.7, 1.9, 2.52, 0);
         addWindow(g, 2.52, 1.9, 0, Math.PI / 2);
+        addWindow(g, -2.52, 1.9, 0, -Math.PI / 2);
+        // 내부: 계산대 + 진열 선반 (인형의 집처럼 위에서 들여다보임)
+        const counterMat = new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.8 });
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.6), counterMat);
+        counter.position.set(0, 0.45, -1.7); counter.castShadow = true; counter.receiveShadow = true; g.add(counter);
+        const register = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.3, 0.35), new THREE.MeshStandardMaterial({ color: 0x2b2320, roughness: 0.5, metalness: 0.2 }));
+        register.position.set(0.6, 1.05, -1.7); register.castShadow = true; g.add(register);
+        const shelfMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.85 });
+        [-1.9, 1.9].forEach(px => {
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.5, 3.2), shelfMat);
+          shelf.position.set(px, 0.75, 0.2); shelf.castShadow = true; shelf.receiveShadow = true; g.add(shelf);
+          const goodsMat = new THREE.MeshStandardMaterial({ color: pick([0xd94f4f, 0xf4c95d, 0x5b7553, 0x4a6fa5]), roughness: 0.8 });
+          for (let i = 0; i < 3; i++) {
+            const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.28, 0.3), goodsMat);
+            box.position.set(px + (px > 0 ? -0.32 : 0.32), 1.6, -1.0 + i * 1.0);
+            box.castShadow = true; g.add(box);
+          }
+        });
         if (style.outdoor) {
           const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.8 }));
           tableTop.position.set(2.9, 0.75, -1.6); tableTop.castShadow = true; g.add(tableTop);
@@ -797,16 +891,19 @@ window.addEventListener('load', function() {
           parasol.position.set(2.9, 1.6, -1.6); parasol.castShadow = true; g.add(parasol);
         }
         g.userData.shopName = name;
+        g.userData.genData = { styleIdx, nameIdx };
         return g;
       }
     },
     apartment: {
       label: '아파트', cost: 280,
-      build: () => {
-        const floors = 4 + Math.floor(Math.random() * 3);
+      build: (data) => {
+        const floors = data ? data.floors : (4 + Math.floor(Math.random() * 3));
         const floorH = 1.35;
         const totalH = floors * floorH;
-        const wallColor = pick([0xd8d3c8, 0xc9d6de, 0xdccbb8, 0xc7d1c2, 0xd3cdd8]);
+        const wallColors = [0xd8d3c8, 0xc9d6de, 0xdccbb8, 0xc7d1c2, 0xd3cdd8];
+        const wallColorIdx = data ? data.wallColorIdx : pickIndex(wallColors);
+        const wallColor = wallColors[wallColorIdx];
         const g = new THREE.Group();
         const wall = new THREE.Mesh(new THREE.BoxGeometry(4.2, totalH, 4.2), new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.85 }));
         wall.position.y = totalH / 2; wall.castShadow = true; wall.receiveShadow = true; g.add(wall);
@@ -824,6 +921,7 @@ window.addEventListener('load', function() {
         const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.7), new THREE.MeshStandardMaterial({ color: 0x2f4858, roughness: 0.7 }));
         canopy.position.set(0, 2.0, 2.5); canopy.castShadow = true; g.add(canopy);
         g.userData.floors = floors;
+        g.userData.genData = { floors, wallColorIdx };
         return g;
       }
     },
@@ -849,6 +947,31 @@ window.addEventListener('load', function() {
         benchSeat.position.set(-0.6, 0.45, 1.8); benchSeat.castShadow = true; g.add(benchSeat);
         const benchBack = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.4, 0.06), new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.85 }));
         benchBack.position.set(-0.6, 0.68, 1.98); g.add(benchBack);
+        return g;
+      }
+    },
+    school: {
+      label: '학교', cost: 220,
+      build: () => {
+        const g = new THREE.Group();
+        const halfW = 3.4, halfD = 2.6, wallHeight = 3.2;
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0xf2e6c9, roughness: 0.85 });
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, wallHeight, halfD * 2), wallMat);
+        wall.position.y = wallHeight / 2; wall.castShadow = true; wall.receiveShadow = true; g.add(wall);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.4, 0.3, halfD * 2 + 0.4), new THREE.MeshStandardMaterial({ color: 0x8b4a3a, roughness: 0.8 }));
+        roof.position.y = wallHeight + 0.15; roof.castShadow = true; g.add(roof);
+        addWindow(g, -1.8, 1.8, halfD + 0.02, 0);
+        addWindow(g, 0, 1.8, halfD + 0.02, 0);
+        addWindow(g, 1.8, 1.8, halfD + 0.02, 0);
+        addWindow(g, -halfW - 0.02, 1.8, -1.0, Math.PI / 2);
+        addWindow(g, -halfW - 0.02, 1.8, 1.0, Math.PI / 2);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.4, roughness: 0.4 }));
+        pole.position.set(halfW - 0.6, 1.6, halfD + 1.2); pole.castShadow = true; g.add(pole);
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshStandardMaterial({ color: 0xe53935, side: THREE.DoubleSide }));
+        flag.position.set(halfW - 0.6 + 0.32, 2.9, halfD + 1.2); g.add(flag);
+        const signTex = makeSignTexture('학교', 0xffffff, 0x1a3a5c);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.5, 0.12), new THREE.MeshStandardMaterial({ map: signTex }));
+        sign.position.set(0, wallHeight + 0.65, halfD + 0.05); g.add(sign);
         return g;
       }
     }
@@ -936,24 +1059,38 @@ window.addEventListener('load', function() {
     }
   }
 
-  function placeBuilding(type, gx, gz, rotation) {
+  const SHOP_JOB_CAPACITY = 2;
+  function assignJobIfPossible(person) {
+    if (!person || person.job) return;
+    const openShops = buildings.filter(b => b.type === 'shop' && (b.workerIds ? b.workerIds.length : 0) < SHOP_JOB_CAPACITY);
+    if (!openShops.length) return;
+    const shop = pick(openShops);
+    shop.workerIds = shop.workerIds || [];
+    shop.workerIds.push(person);
+    person.job = shop;
+  }
+
+  function placeBuilding(type, gx, gz, rotation, options) {
+    options = options || {};
+    const instant = !!options.instant;
     const [wx, wz] = gridToWorld(gx, gz);
 
-    if (type === 'road') {
-      placeRoadTile(gx, gz);
-      showToast('도로를 놓았어요');
+    if (type === 'road' || type === 'alley') {
+      placeRoadTile(gx, gz, type === 'alley' ? 'alley' : 'road');
+      if (!instant) { showToast(type === 'alley' ? '골목길을 놓았어요' : '도로를 놓았어요'); saveGame(true); }
       return;
     }
 
     const def = BUILD_TYPES[type];
-    const mesh = def.build();
+    const mesh = def.build(options.data || null);
     mesh.rotation.y = rotation || 0;
     mesh.position.set(wx, 0, wz);
     scene.add(mesh);
-    playConstructionAnim(mesh, CONSTRUCTION_DURATION);
+    if (instant) mesh.scale.set(1, 1, 1);
+    else playConstructionAnim(mesh, CONSTRUCTION_DURATION);
     markOccupied(gx, gz);
-    const entry = { type, gx, gz, mesh, wx, wz };
-    const settleDelay = CONSTRUCTION_DURATION * 1000 + 200;
+    const entry = { type, gx, gz, rotation: rotation || 0, mesh, wx, wz, data: mesh.userData.genData || null };
+    const settleDelay = instant ? 0 : CONSTRUCTION_DURATION * 1000 + 200;
 
     // 출입구 앞 도로 쪽에 횡단보도 생성
     const roadSide = findRoadNeighborSide(gx, gz);
@@ -962,36 +1099,49 @@ window.addEventListener('load', function() {
       refreshEdges(roadSide.rgx, roadSide.rgz);
     }
 
-    if (type === 'house') {
-      setTimeout(() => {
+    function settle() {
+      if (type === 'house') {
         registerHouseColliders(wx, wz, rotation || 0);
-        spawnPerson(wx + 2, wz + 2);
-        updateStats();
-        showToast('새 주민이 입주했어요!');
-      }, settleDelay);
-    } else if (type === 'apartment') {
-      setTimeout(() => {
-        addBoxCollider(wx - 2.3, wx + 2.3, wz - 2.3, wz + 2.3);
-        const numResidents = 3 + Math.floor(Math.random() * 2);
-        for (let i = 0; i < numResidents; i++) {
-          setTimeout(() => {
-            spawnPerson(wx + 2 + i * 0.35, wz + 2);
-            updateStats();
-          }, i * 450);
+        // instant(=불러오기)일 때는 people을 저장 데이터에서 별도로 복원하므로 여기서 새로 스폰하지 않음
+        if (!instant) {
+          const person = spawnPerson(wx + 2, wz + 2);
+          assignJobIfPossible(person);
+          updateStats();
+          showToast('새 주민이 입주했어요!');
         }
-        showToast('아파트 완공! 새 주민들이 입주해요');
-      }, settleDelay);
-    } else if (type === 'park') {
-      setTimeout(() => showToast('공원이 완성됐어요!'), settleDelay);
-    } else {
-      setTimeout(() => {
+      } else if (type === 'apartment') {
+        addBoxCollider(wx - 2.3, wx + 2.3, wz - 2.3, wz + 2.3);
+        const numResidents = (options.data && typeof options.data.numResidents === 'number') ? options.data.numResidents : (3 + Math.floor(Math.random() * 2));
+        entry.data = entry.data || {};
+        entry.data.numResidents = numResidents;
+        if (!instant) {
+          for (let i = 0; i < numResidents; i++) {
+            setTimeout(() => {
+              const person = spawnPerson(wx + 2 + i * 0.35, wz + 2);
+              assignJobIfPossible(person);
+              updateStats();
+            }, i * 450);
+          }
+          showToast('아파트 완공! 새 주민들이 입주해요');
+        }
+      } else if (type === 'park') {
+        if (!instant) showToast('공원이 완성됐어요!');
+      } else if (type === 'school') {
+        const half = 3.4, halfD = 2.6; // BUILD_TYPES.school.build()의 치수와 맞춰둠
+        const r = rotateRectToWorld(-half, half, -halfD, halfD, wx, wz, rotation || 0);
+        addBoxCollider(r.minX, r.maxX, r.minZ, r.maxZ);
+        if (!instant) showToast('학교가 완성됐어요!');
+      } else {
         addBoxCollider(wx - 2.4, wx + 2.4, wz - 2.4, wz + 2.4);
         entry.incomeTimer = rand(4, 8);
         entry.incomeRate = def.income;
         entry.name = mesh.userData.shopName || def.label;
-        showToast(entry.name + ' 완공! 손님이 찾아오면 수익이 생겨요');
-      }, settleDelay);
+        entry.workerIds = entry.workerIds || [];
+        if (!instant) showToast(entry.name + ' 완공! 손님이 찾아오면 수익이 생겨요');
+      }
+      if (!instant) saveGame(true);
     }
+    if (instant) settle(); else setTimeout(settle, settleDelay);
     buildings.push(entry);
   }
 
@@ -1000,13 +1150,155 @@ window.addEventListener('load', function() {
       if (!b.incomeRate) continue;
       b.incomeTimer -= delta;
       if (b.incomeTimer <= 0) {
-        const amt = Math.round(rand(b.incomeRate.amount[0], b.incomeRate.amount[1]));
+        const workerBonus = 1 + (b.workerIds ? b.workerIds.length : 0) * 0.15;
+        const amt = Math.round(rand(b.incomeRate.amount[0], b.incomeRate.amount[1]) * workerBonus);
         money += amt;
         updateStats();
         spawnFloatingText(new THREE.Vector3(b.wx, 0, b.wz), '+' + amt + '원', 0xffe08a);
         b.incomeTimer = rand(b.incomeRate.interval[0], b.incomeRate.interval[1]);
       }
     }
+  }
+
+  // ---------- 저장/불러오기 (실제 저장/복원 로직) ----------
+  function serializeGame() {
+    return {
+      version: 2,
+      money,
+      dayTime,
+      roads: Object.keys(roadCells).map(k => {
+        const [gx, gz] = k.split(',').map(Number);
+        return [gx, gz, roadKind[k] || 'road'];
+      }),
+      buildings: buildings.map(b => ({ type: b.type, gx: b.gx, gz: b.gz, rotation: b.rotation || 0, data: b.data || null })),
+      people: people.map(p => ({
+        x: p.group.position.x, z: p.group.position.z,
+        homeX: p.home.x, homeZ: p.home.z,
+        jobGX: p.job ? p.job.gx : null, jobGZ: p.job ? p.job.gz : null
+      }))
+    };
+  }
+  function saveGame(silent) {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(serializeGame()));
+      if (!silent) showToast('마을을 저장했어요');
+    } catch (e) {
+      if (!silent) showToast('저장에 실패했어요');
+    }
+  }
+  function loadGame() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      const save = JSON.parse(raw);
+      windowMaterials.length = 0;
+      if (typeof save.money === 'number') money = save.money;
+      if (typeof save.dayTime === 'number') dayTime = save.dayTime;
+      (save.roads || []).forEach(([gx, gz, kind]) => { if (!isRoadCell(gx, gz)) placeRoadTile(gx, gz, kind || 'road'); });
+      (save.buildings || []).forEach(b => {
+        placeBuilding(b.type, b.gx, b.gz, b.rotation || 0, { instant: true, data: b.data || null });
+      });
+      (save.people || []).forEach(pd => {
+        const person = spawnPerson(pd.homeX, pd.homeZ);
+        person.group.position.set(pd.x, 0, pd.z);
+        if (pd.jobGX != null && pd.jobGZ != null) {
+          const shop = buildings.find(b => b.type === 'shop' && b.gx === pd.jobGX && b.gz === pd.jobGZ);
+          if (shop) {
+            shop.workerIds = shop.workerIds || [];
+            shop.workerIds.push(person);
+            person.job = shop;
+          }
+        }
+      });
+      updateStats();
+      showToast('저장된 마을을 불러왔어요');
+      return true;
+    } catch (e) {
+      console.warn('불러오기 실패', e);
+      return false;
+    }
+  }
+  function resetGame() {
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+    location.reload();
+  }
+
+  // ---------- 낮/밤 사이클 ----------
+  const DAY_LENGTH = 240; // 하루(자정→자정) 길이(초)
+  let dayTime = 0.42;     // 0=자정, 0.25=일출 무렵, 0.5=정오, 0.75=일몰 무렵
+  const NIGHT_COLOR = new THREE.Color(0x0c1830);
+  const DAWN_COLOR = new THREE.Color(0xffd3a0);
+  const DAY_COLOR = new THREE.Color(0x9fd8ff);
+  const DUSK_COLOR = new THREE.Color(0xff9a66);
+  const SKY_STOPS = [
+    { t: 0.00, c: NIGHT_COLOR, v: 0.12 }, { t: 0.22, c: NIGHT_COLOR, v: 0.12 },
+    { t: 0.30, c: DAWN_COLOR, v: 0.55 }, { t: 0.45, c: DAY_COLOR, v: 1.0 },
+    { t: 0.55, c: DAY_COLOR, v: 1.0 }, { t: 0.70, c: DUSK_COLOR, v: 0.5 },
+    { t: 0.80, c: NIGHT_COLOR, v: 0.12 }, { t: 1.00, c: NIGHT_COLOR, v: 0.12 }
+  ];
+  function sampleSky(t) {
+    for (let i = 0; i < SKY_STOPS.length - 1; i++) {
+      const a = SKY_STOPS[i], b = SKY_STOPS[i + 1];
+      if (t >= a.t && t <= b.t) {
+        const span = (b.t - a.t) || 1;
+        const k = (t - a.t) / span;
+        return { color: a.c.clone().lerp(b.c, k), factor: a.v + (b.v - a.v) * k };
+      }
+    }
+    return { color: DAY_COLOR.clone(), factor: 1 };
+  }
+  const clockVal = document.getElementById('clockVal');
+  function updateClockUI() {
+    if (!clockVal) return;
+    const totalMin = Math.floor(dayTime * 24 * 60);
+    const hh = Math.floor(totalMin / 60) % 24;
+    const mm = totalMin % 60;
+    const icon = (dayTime > 0.24 && dayTime < 0.76) ? '☀️' : '🌙';
+    clockVal.textContent = icon + ' ' + String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+  }
+  function updateDayNight(delta) {
+    dayTime += delta / DAY_LENGTH;
+    if (dayTime >= 1) dayTime -= 1;
+    const sample = sampleSky(dayTime);
+    scene.background = sample.color;
+    scene.fog.color = sample.color;
+    hemi.intensity = 0.2 + sample.factor * 0.85;
+    sun.intensity = 0.12 + sample.factor * 1.15;
+    fill.intensity = 0.1 + sample.factor * 0.3;
+    const windowGlow = 0.12 + (1 - sample.factor) * 0.7;
+    for (const m of windowMaterials) m.emissiveIntensity = windowGlow;
+    updateClockUI();
+  }
+
+  if (hasSavedGame()) loadGame();
+
+  // 주기적으로 실직 상태인 주민에게 빈 일자리를 배정 (새 상점이 생겼을 때 등)
+  let jobAssignTimer = 6;
+  let autosaveTimer = 20;
+  function updatePeriodicSystems(delta) {
+    jobAssignTimer -= delta;
+    if (jobAssignTimer <= 0) {
+      jobAssignTimer = 8;
+      for (const p of people) assignJobIfPossible(p);
+    }
+    autosaveTimer -= delta;
+    if (autosaveTimer <= 0) {
+      autosaveTimer = 20;
+      saveGame(true);
+    }
+  }
+  window.addEventListener('beforeunload', () => saveGame(true));
+
+  const saveBtnEl = document.getElementById('saveBtnEl');
+  const resetBtnEl = document.getElementById('resetBtnEl');
+  if (saveBtnEl) {
+    saveBtnEl.addEventListener('click', () => saveGame(false));
+    saveBtnEl.addEventListener('touchstart', (e) => { e.preventDefault(); saveGame(false); }, { passive: false });
+  }
+  if (resetBtnEl) {
+    const doReset = () => { if (confirm('저장된 마을을 지우고 처음부터 시작할까요?')) resetGame(); };
+    resetBtnEl.addEventListener('click', doReset);
+    resetBtnEl.addEventListener('touchstart', (e) => { e.preventDefault(); doReset(); }, { passive: false });
   }
 
 
@@ -1138,9 +1430,9 @@ window.addEventListener('load', function() {
   }
 
   function makeGhostMesh(type) {
-    if (type === 'road') {
+    if (type === 'road' || type === 'alley') {
       const g = new THREE.Group();
-      const tile = new THREE.Mesh(new THREE.PlaneGeometry(GRID, GRID), roadMat.clone());
+      const tile = new THREE.Mesh(new THREE.PlaneGeometry(GRID, GRID), (type === 'alley' ? alleyMat : roadMat).clone());
       tile.rotation.x = -Math.PI / 2; tile.position.y = 0.02;
       g.add(tile);
       return g;
@@ -1186,7 +1478,7 @@ window.addEventListener('load', function() {
     const [wx, wz] = gridToWorld(gx, gz);
     const inBounds = Math.abs(wx) < 115 && Math.abs(wz) < 115;
 
-    if (selectedType === 'road') {
+    if (selectedType === 'road' || selectedType === 'alley') {
       ghostMesh.position.set(wx, 0, wz);
       ghostRotation = 0;
       ghostValid = inBounds && !isOccupied(gx, gz) && hasAdjacentRoad(gx, gz);
@@ -1227,6 +1519,8 @@ window.addEventListener('load', function() {
     updateShopIncome(delta);
     updateFloatingTexts(delta);
     updateConstruction(delta);
+    updateDayNight(delta);
+    updatePeriodicSystems(delta);
     updateCamera();
     updateGhostPosition();
     renderer.render(scene, camera);
